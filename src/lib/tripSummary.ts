@@ -1,6 +1,7 @@
 import { shareOf } from '@/lib/balance'
 import type { Amounts } from '@/lib/balance'
 import type { Split } from '@/lib/split'
+import { txSplit } from '@/lib/split'
 import { groupFactor, tripSplit } from '@/lib/trips'
 import type { EmiPayment, EmiPlan, Member, Transaction, Trip, TripPart } from '@/types/database'
 
@@ -45,7 +46,7 @@ export function summariseTrip(input: {
     const sign = t.direction === 'credit' ? -1 : 1
     gross += sign * Number(t.amount)
     const amt = sign * Number(t.amount) * groupFactor(trip, t.for_whole_group)
-    const split: Split = t.split_type ? { split_type: t.split_type, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct } : tripSplit(trip)
+    const split: Split = txSplit(t) ?? tripSplit(trip)
     add(amt, t.paid_by_member_id, split, t.trip_part)
   }
 

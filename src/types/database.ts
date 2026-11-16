@@ -11,7 +11,8 @@ type TableDef<R, Opt extends keyof R> = {
   Relationships: []
 }
 
-export type SplitType = 'equal' | 'payer' | 'member' | 'custom'
+/** 'amount' (exact rupees) exists on transactions only. */
+export type SplitType = 'equal' | 'payer' | 'member' | 'custom' | 'amount'
 
 export type TripPart = 'travel' | 'stay' | 'food' | 'local' | 'activities' | 'shopping' | 'other'
 
@@ -87,6 +88,8 @@ export type Transaction = {
   split_type: SplitType | null
   bearer_member_id: string | null
   bearer_pct: number | null
+  /** split_type 'amount': what bearer_member_id pays; the other person pays the rest. */
+  bearer_amount: number | null
   status: 'needs_review' | 'confirmed' | 'ignored'
   source: 'manual' | 'email'
   source_ref: string | null
@@ -254,6 +257,7 @@ export type Database = {
         | 'split_type'
         | 'bearer_member_id'
         | 'bearer_pct'
+        | 'bearer_amount'
         | 'status'
         | 'source'
         | 'source_ref'

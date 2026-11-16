@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/badge'
 import { useAuth } from '@/context/AuthProvider'
 import { timeLabel } from '@/lib/month'
-import { describeSplit } from '@/lib/split'
+import { describeSplit, txSplit } from '@/lib/split'
 import { tripSplit } from '@/lib/trips'
 import { cn, formatINR } from '@/lib/utils'
 import type { Account, Category, Transaction, Trip } from '@/types/database'
@@ -24,8 +24,9 @@ export function TransactionRow({
   const category = categories.find((c) => c.id === t.category_id)
   const trip = trips.find((x) => x.id === t.trip_id)
   const payer = members.find((m) => m.id === t.paid_by_member_id)?.display_name
-  const split = t.split_type
-    ? describeSplit({ split_type: t.split_type, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct }, members)
+  const own = txSplit(t)
+  const split = own
+    ? describeSplit(own, members)
     : trip
       ? describeSplit(tripSplit(trip), members) + (t.for_whole_group ? ` · whole group (2 of ${trip.headcount})` : '')
       : category

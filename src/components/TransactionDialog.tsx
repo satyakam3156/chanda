@@ -4,13 +4,14 @@ import { EditDialog } from '@/components/EditDialog'
 import { Checkbox, Field, NativeSelect, SplitPicker } from '@/components/forms'
 import { useAuth } from '@/context/AuthProvider'
 import { supabase } from '@/lib/supabase'
-import { describeSplit, EQUAL_SPLIT, normaliseSplit, validateSplit } from '@/lib/split'
+import { shareOf } from '@/lib/balance'
+import { describeSplit, EQUAL_SPLIT, normaliseTxSplit, txSplit, validateSplit } from '@/lib/split'
 import type { Split } from '@/lib/split'
 import { suggestCategory } from '@/lib/suggest'
 import { todayISO } from '@/lib/month'
 import { groupFactor, TRIP_PARTS, tripKindLabel, tripSplit } from '@/lib/trips'
-import { cn } from '@/lib/utils'
-import type { Account, Category, Transaction, Trip, TripPart } from '@/types/database'
+import { cn, formatINR } from '@/lib/utils'
+import type { Account, Category, Member, Transaction, Trip, TripPart } from '@/types/database'
 
 type Draft = {
   direction: Transaction['direction']
@@ -43,7 +44,7 @@ function toDraft(t: Transaction | null, defaultPayer: string, defaultDate: strin
     category_id: t?.category_id ?? '',
     categoryTouched: !!t?.category_id,
     followCategory: !t?.split_type,
-    split: t?.split_type ? { split_type: t.split_type, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct } : EQUAL_SPLIT,
+    split: (t && txSplit(t)) ?? EQUAL_SPLIT,
     status: t?.status ?? 'confirmed',
     notes: t?.notes ?? '',
     trip_id: t?.trip_id ?? '',
@@ -132,12 +133,12 @@ export function TransactionDialog({
     if (!draft.description.trim()) return 'Add a description, e.g. the merchant.'
     if (draft.status === 'confirmed' && !draft.category_id) return 'Pick a category, or leave it in the inbox.'
     if (!draft.followCategory) {
-      const err = validateSplit(draft.split)
+      const err = validateSplit({ ...draft.split, of: amount })
       if (err) return err
     }
-    const split: Pick<Transaction, 'split_type' | 'bearer_member_id' | 'bearer_pct'> = draft.followCategory
-      ? { split_type: null, bearer_member_id: null, bearer_pct: null }
-      : normaliseSplit(draft.split)
+    const split: Pick<Transaction, 'split_type' | 'bearer_member_id' | 'bearer_pct' | 'bearer_amount'> = draft.followCategory
+      ? { split_type: null, bearer_member_id: null, bearer_pct: null, bearer_amount: null }
+      : normaliseTxSplit(draft.split)
     const row = {
       direction: draft.direction,
       amount,
@@ -324,12 +325,19 @@ export function TransactionDialog({
         )}
         {!draft.followCategory && (
           <>
-            <SplitPicker idPrefix="tx-split" value={draft.split} onChange={(s) => set('split', s)} members={members} />
+            <SplitPicker
+              idPrefix="tx-split"
+              value={{ ...draft.split, of: Number(draft.amount) || 0 }}
+              onChange={(s) => set('split', s)}
+              members={members}
+              total={Number(draft.amount) || 0}
+            />
             {category?.monthly_limit != null && (
               <p className="text-xs text-muted-foreground">Not counted towards the monthly limit, because it has its own split.</p>
             )}
           </>
         )}
+        <WhoOwes draft={draft} category={category} trip={trip} members={members} />
       </div>
 
       <Field label="Notes" htmlFor="tx-notes">
@@ -352,5 +360,45 @@ export function TransactionDialog({
         </Field>
       )}
     </EditDialog>
+  )
+}
+
+const first = (m: Member | undefined) => m?.display_name.split(' ')[0] ?? '?'
+
+/** Live summary: who paid, each share, and who owes whom for this one entry. */
+function WhoOwes({ draft, category, trip, members }: { draft: Draft; category: Category | null; trip: Trip | null; members: Member[] }) {
+  const amount = Number(draft.amount)
+  if (!(amount > 0) || members.length !== 2) return null
+  const own = !draft.followCategory
+  const split = own ? { ...draft.split, of: amount } : trip ? tripSplit(trip) : category
+  if (!split) return null
+  if (own && validateSplit(split)) return null
+
+  const factor = trip ? groupFactor(trip, trip.trip_type === 'group' && draft.for_whole_group) : 1
+  const counted = amount * factor
+  const share = shareOf(split, counted, draft.paid_by_member_id, members)
+  const payer = members.find((m) => m.id === draft.paid_by_member_id)
+  const other = members.find((m) => m.id !== draft.paid_by_member_id)
+  const otherShare = Math.round((share[other?.id ?? ''] ?? 0) * 100) / 100
+  const payerShare = Math.round((share[payer?.id ?? ''] ?? 0) * 100) / 100
+  const credit = draft.direction === 'credit'
+  const limitNote = !own && !trip && category?.monthly_limit != null
+
+  return (
+    <div className="space-y-0.5 rounded-md bg-muted px-3 py-2 text-xs">
+      <p>
+        {first(payer)} {credit ? 'got back' : 'paid'} <b className="tabular-nums">{formatINR(counted)}</b>
+        {factor < 1 && ' (your part of the group)'}. {first(payer)}’s share{' '}
+        <b className="tabular-nums">{formatINR(payerShare)}</b> · {first(other)}’s share <b className="tabular-nums">{formatINR(otherShare)}</b>
+      </p>
+      <p className="font-medium">
+        {otherShare === 0
+          ? 'Nobody owes anything for this.'
+          : credit
+            ? `${first(payer)} owes ${first(other)} ${formatINR(otherShare)}`
+            : `${first(other)} owes ${first(payer)} ${formatINR(otherShare)}`}
+        {limitNote && <span className="font-normal text-muted-foreground"> (while under the monthly limit)</span>}
+      </p>
+    </div>
   )
 }

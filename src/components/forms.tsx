@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import type { ReactNode, SelectHTMLAttributes } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { cn } from '@/lib/utils'
+import { cn, formatINR } from '@/lib/utils'
+import { amountParts } from '@/lib/split'
 import type { Split } from '@/lib/split'
 import type { Member, SplitType } from '@/types/database'
 
@@ -95,12 +97,15 @@ export function SplitPicker({
   members,
   allowPayer = true,
   idPrefix,
+  total,
 }: {
   value: Split
   onChange: (s: Split) => void
   members: Member[]
   allowPayer?: boolean
   idPrefix: string
+  /** The amount being split. When given, "Exact ₹" is offered (transactions only). */
+  total?: number
 }) {
   const selectValue = value.split_type === 'member' ? `member:${value.bearer_member_id}` : value.split_type
 
@@ -109,6 +114,10 @@ export function SplitPicker({
       onChange({ split_type: 'member', bearer_member_id: v.slice(7), bearer_pct: null })
     } else if (v === 'custom') {
       onChange({ split_type: 'custom', bearer_member_id: value.bearer_member_id ?? members[0]?.id ?? null, bearer_pct: value.bearer_pct ?? 50 })
+    } else if (v === 'amount') {
+      // Start from an even split, rounded to the rupee.
+      const half = Math.round((total ?? 0) / 2)
+      onChange({ split_type: 'amount', bearer_member_id: value.bearer_member_id ?? members[0]?.id ?? null, bearer_pct: null, bearer_amount: half, of: total })
     } else {
       onChange({ split_type: v as SplitType, bearer_member_id: null, bearer_pct: null })
     }
@@ -125,7 +134,11 @@ export function SplitPicker({
         ))}
         {allowPayer && <option value="payer">Whoever paid</option>}
         <option value="custom">Custom %</option>
+        {total !== undefined && <option value="amount">Exact ₹ each</option>}
       </NativeSelect>
+      {value.split_type === 'amount' && total !== undefined && (
+        <AmountSplit value={{ ...value, of: total }} onChange={onChange} members={members} idPrefix={idPrefix} />
+      )}
       {value.split_type === 'custom' && (
         <div className="flex items-center gap-2 text-sm">
           <NativeSelect
@@ -159,6 +172,60 @@ export function SplitPicker({
           {100 - Number(value.bearer_pct ?? 0)}%).
         </p>
       )}
+    </div>
+  )
+}
+
+/** "Exact ₹ each": one box per person; typing in one fills the other with the rest. */
+function AmountSplit({ value, onChange, members, idPrefix }: { value: Split; onChange: (s: Split) => void; members: Member[]; idPrefix: string }) {
+  // The box being typed in keeps its raw text (so "12." survives); the other is worked out.
+  const [typing, setTyping] = useState<{ id: string; text: string } | null>(null)
+  const total = Number(value.of ?? 0)
+  const bearerId = value.bearer_member_id ?? members[0]?.id
+  const raw = Number(value.bearer_amount ?? 0)
+  const { bearer, rest } = amountParts(value)
+  const over = raw > total + 0.001
+
+  function amountFor(id: string) {
+    return id === bearerId ? raw : Math.round((total - raw) * 100) / 100
+  }
+
+  function change(id: string, text: string) {
+    setTyping({ id, text })
+    const n = text === '' ? 0 : Number(text)
+    if (Number.isNaN(n)) return
+    const bearerAmount = id === bearerId ? n : Math.round((total - n) * 100) / 100
+    onChange({ ...value, bearer_member_id: bearerId ?? null, bearer_amount: bearerAmount })
+  }
+
+  return (
+    <div className="space-y-2">
+      {members.map((m) => (
+        <div key={m.id} className="flex items-center gap-2 text-sm">
+          <label htmlFor={`${idPrefix}-amt-${m.id}`} className="min-w-0 flex-1 truncate">
+            {m.display_name} pays
+          </label>
+          <span className="text-muted-foreground">₹</span>
+          <Input
+            id={`${idPrefix}-amt-${m.id}`}
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min={0}
+            className="w-28 text-right tabular-nums"
+            value={typing?.id === m.id ? typing.text : String(amountFor(m.id))}
+            onChange={(e) => change(m.id, e.target.value)}
+            onBlur={() => setTyping(null)}
+          />
+        </div>
+      ))}
+      <p className={cn('text-xs', over ? 'text-destructive' : 'text-muted-foreground')}>
+        {total <= 0
+          ? 'Enter the amount above first.'
+          : over
+            ? `That's more than the total of ${formatINR(total)}.`
+            : `${formatINR(bearer)} + ${formatINR(rest)} = ${formatINR(total)}`}
+      </p>
     </div>
   )
 }

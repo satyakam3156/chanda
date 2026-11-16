@@ -8,7 +8,7 @@ import { useAuth } from '@/context/AuthProvider'
 import { useSettings } from '@/data/useSettings'
 import { useTransactions } from '@/data/useTransactions'
 import { dayLabel, timeLabel } from '@/lib/month'
-import { describeSplit } from '@/lib/split'
+import { describeSplit, txSplit } from '@/lib/split'
 import { suggestCategory } from '@/lib/suggest'
 import { supabase } from '@/lib/supabase'
 import { cn, formatINR } from '@/lib/utils'
@@ -235,10 +235,12 @@ function InboxItem({
           {category && (
             <p className="text-xs text-muted-foreground">
               Split:{' '}
-              {t.split_type
-                ? describeSplit({ split_type: t.split_type, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct }, members)
-                : describeSplit(category, members)}
+              {t.split_type ? describeSplit(txSplit(t)!, members) : describeSplit(category, members)}
               {!t.split_type && category.monthly_limit != null && ' (limit applies)'}
+              {' · '}
+              <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={onEdit}>
+                Change split
+              </button>
             </p>
           )}
         </div>

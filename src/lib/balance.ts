@@ -8,6 +8,7 @@
  * A person's balance is paid − share. Positive means the other person owes them.
  */
 import type { Split } from '@/lib/split'
+import { txSplit } from '@/lib/split'
 import { emiSeqInMonth, groupFactor, tripKindLabel, tripSplit } from '@/lib/trips'
 import type { Category, EmiPayment, EmiPlan, FixedCost, FixedCostPayment, Member, Transaction, Trip } from '@/types/database'
 
@@ -79,6 +80,14 @@ export function shareOf(split: Split, amount: number, payerId: string, members: 
     case 'custom': {
       const pct = Number(split.bearer_pct) / 100
       for (const m of members) out[m.id] = m.id === split.bearer_member_id ? amount * pct : amount * (1 - pct)
+      break
+    }
+    case 'amount': {
+      // Exact rupees out of the transaction total. `amount` may be signed (refund)
+      // or scaled (trip group share), so apply the same fraction to it.
+      const total = Number(split.of ?? 0)
+      const frac = total > 0 ? Math.min(Math.max(Number(split.bearer_amount ?? 0) / total, 0), 1) : 0
+      for (const m of members) out[m.id] = m.id === split.bearer_member_id ? amount * frac : amount * (1 - frac)
       break
     }
   }
@@ -191,7 +200,7 @@ export function computeMonth(input: {
     if (custom.length > 0) {
       const line = newLine(`${cat.id}:custom`, 'custom', cat.name, 'own split per transaction', members)
       for (const t of custom) {
-        const split: Split = { split_type: t.split_type!, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct }
+        const split = txSplit(t)!
         const sh = shareOf(split, signed(t), t.paid_by_member_id, members)
         addTx(line, signed(t), t.paid_by_member_id, sh)
         note(`tx:${t.id}`, sh)
@@ -208,7 +217,7 @@ export function computeMonth(input: {
     const line = newLine(`trip:${trip.id}`, 'trip', `Trip: ${trip.name}`, `${tripKindLabel(trip)} · ${describe(tripSplit(trip))}`, members)
     for (const t of txs) {
       const amt = signed(t) * groupFactor(trip, t.for_whole_group)
-      const split: Split = t.split_type ? { split_type: t.split_type, bearer_member_id: t.bearer_member_id, bearer_pct: t.bearer_pct } : tripSplit(trip)
+      const split: Split = txSplit(t) ?? tripSplit(trip)
       const sh = shareOf(split, amt, t.paid_by_member_id, members)
       addTx(line, amt, t.paid_by_member_id, sh)
       note(`tx:${t.id}`, sh)
