@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Card, CardContent } from '@/components/ui/card'
 import { SectionCard } from '@/components/forms'
+import { TransactionDialog } from '@/components/TransactionDialog'
 import { MonthSwitcher } from '@/components/MonthSwitcher'
 import { useAuth } from '@/context/AuthProvider'
 import { usePayments } from '@/data/usePayments'
@@ -11,13 +13,13 @@ import { useTransactions } from '@/data/useTransactions'
 import { useDebtText } from '@/hooks/useDebtText'
 import { useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { computeMonth } from '@/lib/balance'
-import type { Line, MonthResult } from '@/lib/balance'
+import type { Line, LineItem, MonthResult } from '@/lib/balance'
 import { closeToCarry, computeSettle } from '@/lib/settle'
 import type { SettleResult } from '@/lib/settle'
 import { describeSplit } from '@/lib/split'
-import { monthLabel } from '@/lib/month'
+import { monthLabel, timeLabel } from '@/lib/month'
 import { cn, formatINR } from '@/lib/utils'
-import type { Member } from '@/types/database'
+import type { Member, Transaction } from '@/types/database'
 import { CardBillsSection } from './CardBillsSection'
 import { EmiChecklist } from './EmiChecklist'
 import { FixedCostChecklist } from './FixedCostChecklist'
@@ -41,6 +43,7 @@ export function MonthPage() {
   const txs = useTransactions({ month })
   const payments = usePayments(month)
   const settleData = useSettle(month)
+  const [editing, setEditing] = useState<{ t: Transaction; n: number } | null>(null)
 
   function setView(v: View) {
     setViewState(v)
@@ -186,7 +189,20 @@ export function MonthPage() {
         onChanged={settleData.reload}
       />
 
-      <Breakdown lines={result.lines} members={members} me={me} view={view} />
+      <Breakdown lines={result.lines} members={members} me={me} view={view} onOpen={(t) => setEditing({ t, n: Date.now() })} />
+
+      {editing && (
+        <TransactionDialog
+          key={editing.n}
+          open
+          onOpenChange={(o) => !o && setEditing(null)}
+          transaction={editing.t}
+          accounts={settings.data!.accounts}
+          categories={settings.data!.categories}
+          trips={settings.data!.trips}
+          onSaved={txs.reload}
+        />
+      )}
     </div>
   )
 }
@@ -235,40 +251,157 @@ function NetCard({ result, settle, members, me, view }: { result: MonthResult; s
   )
 }
 
-function Breakdown({ lines, members, me, view }: { lines: Line[]; members: Member[]; me: Member; view: View }) {
+function Breakdown({
+  lines,
+  members,
+  me,
+  view,
+  onOpen,
+}: {
+  lines: Line[]
+  members: Member[]
+  me: Member
+  view: View
+  onOpen: (t: Transaction) => void
+}) {
   const people = view === 'me' ? [me] : members
+  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const toggle = (key: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+
   return (
-    <SectionCard title="How the balance is made" description="Every counted item: who paid it and whose share it is.">
+    <SectionCard title="How the balance is made" description="Every counted item: who paid it and whose share it is. Tap a row to see its transactions.">
       {lines.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing counted yet this month.</p>
       ) : (
         <div className="divide-y divide-border">
-          {lines.map((l) => (
-            <div key={l.key} className="space-y-1 py-3 first:pt-0 last:pb-0">
+          {lines.map((l) => {
+            const expandable = l.items.length > 0
+            const isOpen = expandable && open.has(l.key)
+            const head = (
               <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{l.label}</span>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">
-                    {l.detail}
-                    {l.kind !== 'fixed' && l.kind !== 'emi' && ` · ${l.count} transaction${l.count === 1 ? '' : 's'}`}
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  {expandable && (
+                    <ChevronRight
+                      aria-hidden
+                      className={cn('h-4 w-4 shrink-0 self-center text-muted-foreground transition-transform', isOpen && 'rotate-90')}
+                    />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{l.label}</span>
+                    <span className="line-clamp-2 text-xs text-muted-foreground">
+                      {l.detail}
+                      {l.kind !== 'fixed' && l.kind !== 'emi' && ` · ${l.count} transaction${l.count === 1 ? '' : 's'}`}
+                    </span>
                   </span>
                 </span>
                 <span className="shrink-0 text-sm font-semibold tabular-nums">{formatINR(l.total)}</span>
               </div>
-              <div className="grid grid-cols-[auto_1fr_1fr] gap-x-3 text-xs tabular-nums">
-                <span />
-                <span className="text-muted-foreground">Paid</span>
-                <span className="text-muted-foreground">Share</span>
-                {people.map((m) => (
-                  <Row key={m.id} name={view === 'me' ? 'You' : m.display_name} paid={l.paid[m.id]} share={l.share[m.id]} />
-                ))}
+            )
+            return (
+              <div key={l.key} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                {expandable ? (
+                  <button
+                    type="button"
+                    onClick={() => toggle(l.key)}
+                    aria-expanded={isOpen}
+                    className="-mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left transition-colors hover:bg-accent/50"
+                  >
+                    {head}
+                  </button>
+                ) : (
+                  head
+                )}
+                <div className={cn('grid grid-cols-[auto_1fr_1fr] gap-x-3 text-xs tabular-nums', expandable && 'pl-5')}>
+                  <span />
+                  <span className="text-muted-foreground">Paid</span>
+                  <span className="text-muted-foreground">Share</span>
+                  {people.map((m) => (
+                    <Row key={m.id} name={view === 'me' ? 'You' : m.display_name} paid={l.paid[m.id]} share={l.share[m.id]} />
+                  ))}
+                </div>
+                {isOpen && <LineItems line={l} members={members} people={people} me={me} view={view} onOpen={onOpen} />}
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </SectionCard>
   )
+}
+
+function LineItems({
+  line,
+  members,
+  people,
+  me,
+  view,
+  onOpen,
+}: {
+  line: Line
+  members: Member[]
+  people: Member[]
+  me: Member
+  view: View
+  onOpen: (t: Transaction) => void
+}) {
+  const items = [...line.items].sort(byWhen)
+  const partial = line.kind === 'limit_under' || line.kind === 'limit_over'
+  const name = (id: string) => (view === 'me' && id === me.id ? 'You' : (members.find((m) => m.id === id)?.display_name ?? '?'))
+  return (
+    <div className="mt-2 space-y-1 pl-5">
+      {partial && (
+        <p className="text-xs text-muted-foreground">
+          Each transaction is split across the limit in the same proportion, so only part of it counts here.
+        </p>
+      )}
+      {items.map((it) => {
+        const t = it.tx
+        const time = timeLabel(t.occurred_time)
+        const full = t.direction === 'credit' ? -Number(t.amount) : Number(t.amount)
+        const showFull = Math.abs(full - it.amount) >= 0.01
+        return (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => onOpen(t)}
+            className="block w-full rounded-md border border-border px-3 py-2 text-left text-xs transition-colors hover:bg-accent/50"
+          >
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate text-sm">{t.description || 'Transaction'}</span>
+              <span className={cn('shrink-0 text-sm font-medium tabular-nums', it.amount < 0 && 'text-emerald-600 dark:text-emerald-400')}>
+                {it.amount < 0 ? '−' : ''}
+                {formatINR(Math.abs(it.amount))}
+              </span>
+            </span>
+            <span className="mt-0.5 block text-muted-foreground">
+              {t.occurred_on.slice(8)}/{t.occurred_on.slice(5, 7)}
+              {time ? ` ${time}` : ''} · {name(t.paid_by_member_id)} paid
+              {it.amount < 0 ? ' (money back)' : ''}
+              {showFull ? ` · of ${formatINR(Math.abs(full))}` : ''}
+            </span>
+            <span className="block text-muted-foreground tabular-nums">
+              Share: {people.map((m) => `${name(m.id)} ${shareText(it.share[m.id])}`).join(' · ')}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function byWhen(a: LineItem, b: LineItem) {
+  return (a.tx.occurred_on + (a.tx.occurred_time ?? '')).localeCompare(b.tx.occurred_on + (b.tx.occurred_time ?? ''))
+}
+
+function shareText(n: number | undefined) {
+  const v = n ?? 0
+  return `${v < -0.004 ? '−' : ''}${formatINR(Math.abs(v))}`
 }
 
 function Row({ name, paid, share }: { name: string; paid: number; share: number }) {

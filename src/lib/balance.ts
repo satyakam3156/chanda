@@ -16,6 +16,14 @@ export type Amounts = Record<string, number>
 
 export type LineKind = 'category' | 'limit_under' | 'limit_over' | 'custom' | 'fixed' | 'trip' | 'emi'
 
+/** One transaction's part of a line: the amount counted here and each person's share of it. */
+export type LineItem = {
+  tx: Transaction
+  /** Signed (money back is negative), scaled for whole-group trip bills, and only the part on this line. */
+  amount: number
+  share: Amounts
+}
+
 export type Line = {
   key: string
   kind: LineKind
@@ -26,6 +34,8 @@ export type Line = {
   paid: Amounts
   share: Amounts
   count: number
+  /** The transactions this line is made of (empty for fixed costs and EMIs). */
+  items: LineItem[]
 }
 
 export type LimitStatus = { category: Category; spent: number; limit: number }
@@ -171,11 +181,11 @@ export function computeMonth(input: {
           const u = amt * fracUnder
           const o = amt - u
           const uShare = shareOf(splitOfCategory(cat), u, t.paid_by_member_id, members)
-          addTx(underLine, u, t.paid_by_member_id, uShare)
+          addTx(underLine, u, t.paid_by_member_id, uShare, t)
           note(`tx:${t.id}`, uShare)
           if (over > 0) {
             const oShare = shareOf(overSplitOfCategory(cat), o, t.paid_by_member_id, members)
-            addTx(overLine, o, t.paid_by_member_id, oShare)
+            addTx(overLine, o, t.paid_by_member_id, oShare, t)
             note(`tx:${t.id}`, oShare)
           }
         }
@@ -189,7 +199,7 @@ export function computeMonth(input: {
         const line = newLine(cat.id, 'category', cat.name, describe(splitOfCategory(cat)), members)
         for (const t of following) {
           const sh = shareOf(splitOfCategory(cat), signed(t), t.paid_by_member_id, members)
-          addTx(line, signed(t), t.paid_by_member_id, sh)
+          addTx(line, signed(t), t.paid_by_member_id, sh, t)
           note(`tx:${t.id}`, sh)
         }
         line.count = following.length
@@ -202,7 +212,7 @@ export function computeMonth(input: {
       for (const t of custom) {
         const split = txSplit(t)!
         const sh = shareOf(split, signed(t), t.paid_by_member_id, members)
-        addTx(line, signed(t), t.paid_by_member_id, sh)
+        addTx(line, signed(t), t.paid_by_member_id, sh, t)
         note(`tx:${t.id}`, sh)
       }
       line.count = custom.length
@@ -219,7 +229,7 @@ export function computeMonth(input: {
       const amt = signed(t) * groupFactor(trip, t.for_whole_group)
       const split: Split = txSplit(t) ?? tripSplit(trip)
       const sh = shareOf(split, amt, t.paid_by_member_id, members)
-      addTx(line, amt, t.paid_by_member_id, sh)
+      addTx(line, amt, t.paid_by_member_id, sh, t)
       note(`tx:${t.id}`, sh)
     }
     line.count = txs.length
@@ -299,10 +309,11 @@ export function computeMonth(input: {
 }
 
 function newLine(key: string, kind: LineKind, label: string, detail: string, members: Member[]): Line {
-  return { key, kind, label, detail, total: 0, paid: zero(members), share: zero(members), count: 0 }
+  return { key, kind, label, detail, total: 0, paid: zero(members), share: zero(members), count: 0, items: [] }
 }
 
-function addTx(line: Line, amount: number, payerId: string, shares: Amounts) {
+function addTx(line: Line, amount: number, payerId: string, shares: Amounts, tx?: Transaction) {
+  if (tx) line.items.push({ tx, amount, share: shares })
   line.total += amount
   line.paid[payerId] = (line.paid[payerId] ?? 0) + amount
   addInto(line.share, shares)
