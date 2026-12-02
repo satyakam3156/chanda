@@ -27,6 +27,17 @@ The Available Credit Limit on your card is INR 2,43,913.16 and Total Credit Limi
     expect: { kind: 'card_spend', amount: 99, occurred_on: '2026-10-01', merchant: 'RAZ*Swiggy' },
   },
   {
+    name: 'ICICI spend abroad (VND)',
+    sender: 'credit_cards@icici.bank.in',
+    subject: 'Transaction alert for your ICICI Bank Credit Card',
+    body: `Dear Customer,
+Your ICICI Bank Credit Card XX1111 has been used for a transaction of VND 39,520.00 on
+Nov 28, 2026 at 12:19:40. Info: Grab* A-ABC123XYZ.
+The Available Credit Limit on your card is INR 1,00,000.00 and Total Credit Limit is INR
+2,00,000.00.`,
+    expect: { kind: 'card_spend', bank: 'ICICI', amount: 39520, currency: 'VND', foreign_amount: 39520, occurred_on: '2026-11-28', occurred_time: '12:19:40', merchant: 'Grab A-ABC123XYZ' },
+  },
+  {
     name: 'ICICI payment received is skipped',
     sender: 'credit_cards@icici.bank.in',
     subject: 'Payment received on your ICICI Bank Credit Card.',
@@ -234,6 +245,32 @@ Date & Time:
     body: 'We tried reaching you to verify and confirm a recent declined transaction. Amount: Rs.7000',
     expect: { kind: 'skip' },
   },
+  {
+    name: 'Axis "Notification": debit card purchase, date split over two lines',
+    sender: 'Axis Bank Alerts <alerts@axis.bank.in>',
+    subject: 'Notification from Axis Bank',
+    body: `Dear Customer,
+Thank you for banking with us.
+We wish to inform you that INR 7054.25 has been debited from your A/c no. XX994444 on 19-
+11-2026 04:45:32 at PUR/SOME SHOP/123456/789012345678. Available balance: INR 12345.67.
+Please SMS BLOCKCARD 1234 to +910000000000 or call 1800 000 0000, if the transaction
+has not been initiated by you.`,
+    expect: { kind: 'account_debit', bank: 'Axis', last4: '4444', amount: 7054.25, occurred_on: '2026-11-19', occurred_time: '04:45:32', counterparty: 'SOME SHOP', via: 'Debit card' },
+  },
+  {
+    name: 'Axis "Notification": UPI to a merchant',
+    sender: 'alerts@axis.bank.in',
+    subject: 'Notification from Axis Bank',
+    body: 'We wish to inform you that INR 412.00 has been debited from your A/c no. XX4444 on 20-11-2026 13:02:10 at UPI/P2M/123456789012/Swiggy. Available balance: INR 100.00.',
+    expect: { kind: 'account_debit', amount: 412, counterparty: 'Swiggy', via: 'UPI', occurred_on: '2026-11-20' },
+  },
+  ...['Scheduled maintenance intimation', 'We value your feedback', 'Internet banking fund transfer limit updated', '<IMP> URGENT Transaction Confirmation Request - AXIS BANK', 'Status of your ICICI Bank Credit Card - Usage Control', 'Upcoming autopay transaction on your Axis Bank Card'].map((subject) => ({
+    name: `Notice skipped: ${subject}`,
+    sender: 'alerts@axis.bank.in',
+    subject,
+    body: 'Dear Customer, INR 500.00 something',
+    expect: { kind: 'skip' },
+  })),
   {
     name: 'Unknown bank format is reported, not guessed',
     sender: 'alerts@axis.bank.in',

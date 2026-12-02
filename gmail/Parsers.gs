@@ -66,6 +66,8 @@ function isSkippable_(subject, body) {
     /we have received payment of/.test(s) ||
     /credit card bill payment/.test(s) ||
     /payment (?:of|for) .* (?:has been )?received towards your .*credit card/.test(s) ||
+    // Service notices: maintenance, feedback, settings and card controls.
+    /scheduled maintenance|value your feedback|fund transfer limit|consent management|unblocking of|usage control|login pin|upcoming autopay|transaction confirmation request|important information regarding/.test(subj) ||
     // Only the subject: every alert body carries a "never share your OTP" warning.
     /\b(?:otp|one time password)\b/.test(subj)
   );
@@ -74,19 +76,27 @@ function isSkippable_(subject, body) {
 // ICICI card ----------------------------------------------------------------------
 // "Your ICICI Bank Credit Card XX1111 has been used for a transaction of INR 580.00 on
 //  Nov 04, 2026 at 07:48:08. Info: Swiggy. The Available Credit Limit…"
+// Abroad the amount is in that currency ("VND 39,520.00"): sent with currency +
+// foreign_amount, and Chanda asks for the ₹ amount before confirming (as for Axis).
 function parseIcici_(subject, body) {
   var t = flat_(body);
-  var m = t.match(/Credit Card\s*XX(\d{4})\s*has been used for a transaction of\s*INR\s*([\d,]+(?:\.\d{1,2})?)\s*on\s*([A-Za-z]{3})[a-z]*\.?\s*(\d{1,2}),?\s*(\d{4})(?:\s*at\s*(\d{1,2}:\d{2}(?::\d{2})?))?\s*\.?\s*Info:\s*(.+?)\.?\s*(?:The Available|Available Credit|In case you have not|$)/i);
+  var m = t.match(/Credit Card\s*XX(\d{4})\s*has been used for a transaction of\s*([A-Z]{3})\s*([\d,]+(?:\.\d{1,2})?)\s*on\s*([A-Za-z]{3})[a-z]*\.?\s*(\d{1,2}),?\s*(\d{4})(?:\s*at\s*(\d{1,2}:\d{2}(?::\d{2})?))?\s*\.?\s*Info:\s*(.+?)\.?\s*(?:The Available|Available Credit|In case you have not|$)/i);
   if (m) {
-    return {
+    var currency = m[2].toUpperCase();
+    var parsed = {
       kind: 'card_spend',
       bank: 'ICICI',
       last4: m[1],
-      amount: amount_(m[2]),
-      occurred_on: iso_(m[5], MONTHS_[m[3].toLowerCase()], m[4]),
-      occurred_time: time_(m[6]),
-      merchant: m[7].trim(),
+      amount: amount_(m[3]),
+      occurred_on: iso_(m[6], MONTHS_[m[4].toLowerCase()], m[5]),
+      occurred_time: time_(m[7]),
+      merchant: m[8].trim(),
     };
+    if (currency !== 'INR') {
+      parsed.currency = currency;
+      parsed.foreign_amount = amount_(m[3]);
+    }
+    return parsed;
   }
   return null;
 }
@@ -165,6 +175,30 @@ function parseAxisAccount_(subject, t) {
       occurred_time: time_(ach[7]),
       counterparty: who.replace(/^(?:N?ACH|NEFT|IMPS|RTGS)[-\/](?:DR|CR)?[-\/]?/i, '').trim(),
       via: via ? via.toUpperCase() : undefined,
+    };
+  }
+
+  // Verified ("Notification from Axis Bank"):
+  //   "INR 7054.25 has been debited from your A/c no. XX994444 on 19-11-2026 04:45:32
+  //    at PUR/SOME SHOP/123456/789012. Available balance: …"
+  // PUR is a debit card purchase. The balance is never read.
+  var notif = t.match(/INR\s*([\d,]+(?:\.\d{1,2})?) has been (debited|credited) (?:from|to) your A\/c no\.?\s*XX(\d{4,}) on (\d{2})-\s*(\d{2})-\s*(\d{4})\s*(\d{1,2}:\d{2}(?::\d{2})?)?\s*(?:IST)?\s*(?:at|by)\s+(.+?)\.\s*(?:Available balance|Please SMS|Please call|Always open|If this|$)/i);
+  if (notif) {
+    var parts = notif[8].split('/').map(function (x) { return x.trim(); });
+    var mode = parts[0].toUpperCase();
+    var name;
+    if (mode === 'UPI') name = parts.slice(1).filter(function (x) { return x && !/^P2[AM]$/i.test(x) && !/^\d+$/.test(x); })[0];
+    else if (parts.length > 1) name = parts.slice(1).filter(function (x) { return x && !/^\d+$/.test(x); })[0];
+    name = (name || notif[8]).replace(/\d{6,}/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    return {
+      kind: notif[2].toLowerCase() === 'debited' ? 'account_debit' : 'account_credit',
+      bank: 'Axis',
+      last4: notif[3].slice(-4), // this alert can show more than 4 digits
+      amount: amount_(notif[1]),
+      occurred_on: iso_(notif[6], notif[5], notif[4]),
+      occurred_time: time_(notif[7]),
+      counterparty: name,
+      via: mode === 'PUR' ? 'Debit card' : mode === 'UPI' ? 'UPI' : /^(?:NEFT|IMPS|RTGS|ACH|NACH)$/.test(mode) ? mode : undefined,
     };
   }
 
